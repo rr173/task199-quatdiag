@@ -57,7 +57,10 @@ func (sg *Segmenter) Aggregate(verdicts []attitude.SampleVerdict, streamID strin
 			flush()
 			continue
 		}
-		if cur != nil && cur.kind == kind && v.Seq >= cur.endSeq+1 {
+		// 仅当同类型且源序号严格连续（v.Seq == endSeq+1）时续接当前区段。
+		// 两个异常样本源序号之间存在缺口时必须断段：跨越缺口的样本
+		// 不属于同一段，否则会把两段独立异常误聚合成一个跨缺口区段。
+		if cur != nil && cur.kind == kind && v.Seq == cur.endSeq+1 {
 			cur.endSeq = v.Seq
 			continue
 		}
