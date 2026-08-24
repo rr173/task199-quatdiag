@@ -168,3 +168,87 @@ func TestServiceThresholdActivation(t *testing.T) {
 		t.Fatal("expected rate jump after tightening")
 	}
 }
+
+// TestServiceSnapshotSupersede 验证同一流连续发布第二份诊断快照后，
+// 第一份快照必须从 published 变为 superseded，且客户端只能看到唯一当前版本。
+// 回归 bug：旧实现仅修改内存态快照却未持久化，导致数据库中两份快照均为 published。
+func TestServiceSnapshotSupersede(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sup.db")
+	ctx := context.Background()
+
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+	svc := New(st)
+
+	base := svc.Now() - 7200
+	if _, err := svc.RegisterStream(ctx, "sup-s", "sup", model.ModeSunPointing); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if _, err := svc.IngestSamples(ctx, "sup-s", genInputs(base, 40, 21, 31)); err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+	if _, err := svc.Diagnose(ctx, "sup-s"); err != nil {
+		t.Fatalf("diagnose: %v", err)
+	}
+
+	// 第一份快照发布。
+	snap1, err := svc.CreateSnapshot(ctx, "sup-s")
+	if err != nil {
+		t.Fatalf("create snapshot1: %v", err)
+	}
+	pub1, err := svc.PublishSnapshot(ctx, snap1.ID)
+	if err != nil {
+		t.Fatalf("publish snapshot1: %v", err)
+	}
+	if pub1.Status != model.SnapshotPublished {
+		t.Fatalf("snapshot1 status = %s, want published", pub1.Status)
+	}
+
+	// 第二份快照发布：应替代第一份。
+	snap2, err := svc.CreateSnapshot(ctx, "sup-s")
+	if err != nil {
+		t.Fatalf("create snapshot2: %v", err)
+	}
+	pub2, err := svc.PublishSnapshot(ctx, snap2.ID)
+	if err != nil {
+		t.Fatalf("publish snapshot2: %v", err)
+	}
+	if pub2.Status != model.SnapshotPublished {
+		t.Fatalf("snapshot2 status = %s, want published", pub2.Status)
+	}
+
+	// 重新从存储读取：第一份必须已变为 superseded 并指向第二份。
+	restored1, err := svc.GetSnapshot(ctx, snap1.ID)
+	if err != nil {
+		t.Fatalf("get snapshot1: %v", err)
+	}
+	if restored1.Status != model.SnapshotSuperseded {
+		t.Fatalf("snapshot1 status = %s, want superseded (old published snapshot must be replaced)", restored1.Status)
+	}
+	if restored1.SupersededBy == nil || *restored1.SupersededBy != snap2.ID {
+		var got int64
+		if restored1.SupersededBy != nil {
+			got = *restored1.SupersededBy
+		}
+		t.Fatalf("snapshot1 superseded_by = %d, want %d", got, snap2.ID)
+	}
+
+	// 同一流只能有一个 published 快照。
+	snaps, err := svc.ListSnapshots(ctx, "sup-s")
+	if err != nil {
+		t.Fatalf("list snapshots: %v", err)
+	}
+	var publishedCount int
+	for _, s := range snaps {
+		if s.Status == model.SnapshotPublished {
+			publishedCount++
+		}
+	}
+	if publishedCount != 1 {
+		t.Fatalf("published snapshots = %d, want exactly 1 current version", publishedCount)
+	}
+}

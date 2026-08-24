@@ -45,6 +45,18 @@ func (s *Store) GetSnapshot(ctx context.Context, id int64) (*model.DiagnosisSnap
 	return snap, err
 }
 
+// TxGetSnapshot 在事务内按 ID 查询诊断快照。
+func (s *Store) TxGetSnapshot(ctx context.Context, tx *sql.Tx, id int64) (*model.DiagnosisSnapshot, error) {
+	row := tx.QueryRowContext(ctx,
+		`SELECT id, stream_id, threshold_version, status, summary, segment_count, anomaly_samples, total_samples, segments_json, created_at, published_at, superseded_by
+		 FROM snapshots WHERE id=?`, id)
+	snap, err := scanSnapshot(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrSnapshotNotFound
+	}
+	return snap, err
+}
+
 // ListSnapshots 列出快照（按流过滤可选）。
 func (s *Store) ListSnapshots(ctx context.Context, streamID string) ([]*model.DiagnosisSnapshot, error) {
 	q := `SELECT id, stream_id, threshold_version, status, summary, segment_count, anomaly_samples, total_samples, segments_json, created_at, published_at, superseded_by
@@ -73,11 +85,16 @@ func (s *Store) ListSnapshots(ctx context.Context, streamID string) ([]*model.Di
 
 // UpdateSnapshot 更新快照（状态/明细/时间）。
 func (s *Store) UpdateSnapshot(ctx context.Context, snap *model.DiagnosisSnapshot) error {
+	return s.TxUpdateSnapshot(ctx, s.db, snap)
+}
+
+// TxUpdateSnapshot 在事务内更新快照（状态/明细/时间）。
+func (s *Store) TxUpdateSnapshot(ctx context.Context, runner execer, snap *model.DiagnosisSnapshot) error {
 	segsJSON, err := model.SegmentsToJSON(snap.Segments)
 	if err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx,
+	res, err := runner.ExecContext(ctx,
 		`UPDATE snapshots SET status=?, summary=?, segment_count=?, anomaly_samples=?, total_samples=?, segments_json=?, published_at=?, superseded_by=?
 		 WHERE id=?`,
 		string(snap.Status), snap.Summary, snap.SegmentCount, snap.AnomalySamples, snap.TotalSamples,
@@ -93,7 +110,12 @@ func (s *Store) UpdateSnapshot(ctx context.Context, snap *model.DiagnosisSnapsho
 
 // PublishedSnapshots 查询指定流已发布的快照（用于替代标记）。
 func (s *Store) PublishedSnapshots(ctx context.Context, streamID string) ([]*model.DiagnosisSnapshot, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return s.TxPublishedSnapshots(ctx, s.db, streamID)
+}
+
+// TxPublishedSnapshots 在事务内查询指定流已发布的快照（用于替代标记）。
+func (s *Store) TxPublishedSnapshots(ctx context.Context, runner queryer, streamID string) ([]*model.DiagnosisSnapshot, error) {
+	rows, err := runner.QueryContext(ctx,
 		`SELECT id, stream_id, threshold_version, status, summary, segment_count, anomaly_samples, total_samples, segments_json, created_at, published_at, superseded_by
 		 FROM snapshots WHERE stream_id=? AND status='published' ORDER BY id`,
 		streamID)
@@ -110,6 +132,16 @@ func (s *Store) PublishedSnapshots(ctx context.Context, streamID string) ([]*mod
 		out = append(out, snap)
 	}
 	return out, rows.Err()
+}
+
+// execer 抽象 ExecContext，使 *sql.DB 与 *sql.Tx 均可复用同一实现。
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// queryer 抽象 QueryContext，使 *sql.DB 与 *sql.Tx 均可复用同一实现。
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
 func scanSnapshot(r rowScanner) (*model.DiagnosisSnapshot, error) {
