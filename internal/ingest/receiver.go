@@ -187,8 +187,10 @@ func (r *Receiver) Ingest(ctx context.Context, streamID string, inputs []SampleI
 		if gap {
 			st.NoteGap()
 		} else if st.Status == model.StreamGap {
-			// 缺口补齐判定：样本数等于最大序号时全部补齐。
-			if cnt > maxSeq {
+			// 缺口补齐判定：序号从 1 起连续 <=> count == maxSeq。
+			// cnt 不可能大于 maxSeq（样本数不会超过最大序号），
+			// 故补齐的唯一标志是 cnt == maxSeq（且流非空）。
+			if maxSeq > 0 && cnt == maxSeq {
 				st.ClearGap()
 			}
 		}

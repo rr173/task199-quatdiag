@@ -114,6 +114,57 @@ func TestIngestGapDetectionAndFill(t *testing.T) {
 	}
 }
 
+// TestIngestGapFillRecoversSealable 覆盖缺口补齐后状态恢复的真实场景：
+// 先写序号 1 与 3（中间缺 2 -> gap），再补写序号 2，缺口补齐后流必须
+// 回到 validated，使后续封存可成功（回归：此前 ClearGap 条件恒假，
+// 状态停留在 gap，封存被 ErrStreamGap 错误拒绝）。
+func TestIngestGapFillRecoversSealable(t *testing.T) {
+	recv, st, cleanup := newTestReceiver(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	stream, err := model.NewStream("s5", "fillmid", model.ModeSunPointing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateStream(ctx, stream); err != nil {
+		t.Fatal(err)
+	}
+	q := quaternion.Identity()
+	base := 1_799_000_000.0
+	mk := func(seq int64) SampleInput {
+		return SampleInput{SourceSeq: seq, TimestampSec: base + float64(seq)*0.25,
+			QW: q.W, QX: q.X, QY: q.Y, QZ: q.Z}
+	}
+	// 先写 1 与 3 -> 序号 2 缺口。
+	if _, err := recv.Ingest(ctx, "s5", []SampleInput{mk(1), mk(3)}); err != nil {
+		t.Fatal(err)
+	}
+	gapSt, _ := st.GetStream(ctx, "s5")
+	if gapSt.Status != model.StreamGap {
+		t.Fatalf("after partial write status = %s, want gap", gapSt.Status)
+	}
+	// 补写 2 -> 缺口补齐，应回到可封存状态。
+	if _, err := recv.Ingest(ctx, "s5", []SampleInput{mk(2)}); err != nil {
+		t.Fatal(err)
+	}
+	filled, _ := st.GetStream(ctx, "s5")
+	if filled.Status != model.StreamValidated {
+		t.Fatalf("after fill status = %s, want validated", filled.Status)
+	}
+	// 封存必须成功（这是回归的真正症状：封存被错误拒绝）。
+	if err := filled.Seal(); err != nil {
+		t.Fatalf("seal after gap fill: %v", err)
+	}
+	if err := st.UpdateStream(ctx, filled); err != nil {
+		t.Fatal(err)
+	}
+	sealed, _ := st.GetStream(ctx, "s5")
+	if sealed.Status != model.StreamSealed {
+		t.Fatalf("status = %s, want sealed", sealed.Status)
+	}
+}
+
 func TestIngestRejectsZeroAndFuture(t *testing.T) {
 	recv, st, cleanup := newTestReceiver(t)
 	defer cleanup()
