@@ -145,7 +145,7 @@ func (r *Receiver) Ingest(ctx context.Context, streamID string, inputs []SampleI
 			}
 			if existing != nil {
 				if sampleEqual(existing, in) {
-					receipt.Inserted++
+					receipt.Duplicates++
 				} else {
 					receipt.Rejected = append(receipt.Rejected, Reject{
 						SourceSeq: in.SourceSeq, Code: "conflict",
