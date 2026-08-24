@@ -45,11 +45,9 @@ func mapError(err error) (int, string) {
 		errors.Is(err, model.ErrSnapshotNotFound):
 		return http.StatusNotFound, "not_found"
 	case errors.Is(err, model.ErrStreamSealed),
-		errors.Is(err, model.ErrSnapshotState):
-		return http.StatusConflict, "conflict"
-	case errors.Is(err, model.ErrSeqConflict):
-		return http.StatusBadRequest, "bad_request"
-	case errors.Is(err, model.ErrSeqPast),
+		errors.Is(err, model.ErrSnapshotState),
+		errors.Is(err, model.ErrSeqConflict),
+		errors.Is(err, model.ErrSeqPast),
 		errors.Is(err, model.ErrStreamGap):
 		return http.StatusConflict, "conflict"
 	default:
