@@ -75,6 +75,21 @@ func TestSignNormalize(t *testing.T) {
 	}
 }
 
+func TestCheckRate(t *testing.T) {
+	// 远低于上限 -> 通过。
+	if !CheckRate(1.0, 5.0).OK {
+		t.Fatal("expected rate below limit to pass")
+	}
+	// 超过上限 -> 拒绝。
+	if CheckRate(5.1, 5.0).OK {
+		t.Fatal("expected rate above limit to fail")
+	}
+	// 恰好等于阈值上限 -> 仍属于允许范围，不应判超限。
+	if !CheckRate(5.0, 5.0).OK {
+		t.Fatal("expected rate at limit boundary to pass (inclusive)")
+	}
+}
+
 func TestCheckNorm(t *testing.T) {
 	ok := CheckNorm(Identity().Scale(1.0005), 1e-3)
 	if !ok.OK {

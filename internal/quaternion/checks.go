@@ -64,7 +64,7 @@ func EstimateAngularRate(qPrev, qCur Quaternion, dt float64) (float64, error) {
 	return Deg(theta) / dt, nil
 }
 
-// CheckRate 校验角速度上限：rate <= max 通过。
+// CheckRate 校验角速度上限：rate <= max 通过（含上限，恰好等于阈值不算超限）。
 func CheckRate(rateDegSec, maxDegSec float64) CheckResult {
-	return CheckResult{OK: rateDegSec < maxDegSec, Metric: rateDegSec, Limit: maxDegSec}
+	return CheckResult{OK: rateDegSec <= maxDegSec, Metric: rateDegSec, Limit: maxDegSec}
 }
