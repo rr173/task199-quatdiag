@@ -168,3 +168,44 @@ func TestServiceThresholdActivation(t *testing.T) {
 		t.Fatal("expected rate jump after tightening")
 	}
 }
+
+// TestServiceActivateNonexistentThreshold 验证失败路径：尝试激活不存在的
+// 阈值版本时操作应失败（返回 ErrThresholdNotFound），且当前正在使用的 active
+// 阈值必须保持生效——不应被清空。
+func TestServiceActivateNonexistentThreshold(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ne.db")
+	ctx := context.Background()
+
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer st.Close()
+	svc := New(st)
+
+	if _, err := svc.RegisterStream(ctx, "ne-s", "ne", model.ModeSunPointing); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	// 流注册后存在一个 active 默认阈值，记录其 ID。
+	prev, err := svc.GetActiveThreshold(ctx)
+	if err != nil {
+		t.Fatalf("get active before: %v", err)
+	}
+
+	// 激活一个绝不存在的 ID：必须返回 ErrThresholdNotFound。
+	missing := prev.ID + 9999
+	if _, err := svc.ActivateThreshold(ctx, missing); !errors.Is(err, model.ErrThresholdNotFound) {
+		t.Fatalf("activate nonexistent = %v, want ErrThresholdNotFound", err)
+	}
+
+	// 当前正在使用的 active 阈值必须原样生效。
+	cur, err := svc.GetActiveThreshold(ctx)
+	if err != nil {
+		t.Fatalf("get active after: %v", err)
+	}
+	if cur.ID != prev.ID {
+		t.Fatalf("active threshold changed: got id=%d, want %d (active was cleared on failed activate)",
+			cur.ID, prev.ID)
+	}
+}

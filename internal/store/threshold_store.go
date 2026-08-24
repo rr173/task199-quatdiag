@@ -81,6 +81,10 @@ func (s *Store) ListThresholds(ctx context.Context) ([]*model.ThresholdVersion, 
 }
 
 // ActivateThreshold 激活指定阈值版本（事务内先清空 active，再置位）。
+//
+// 失败路径必须保持当前 active 阈值生效：当目标版本不存在时，第二条
+// UPDATE 命中 0 行，返回 ErrThresholdNotFound 触发事务回滚，从而撤销
+// 已执行的第一条清空 active 的 UPDATE，已有 active 标记得以保留。
 func (s *Store) ActivateThreshold(ctx context.Context, id int64) error {
 	return s.ExecTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
@@ -93,7 +97,8 @@ func (s *Store) ActivateThreshold(ctx context.Context, id int64) error {
 			return fmt.Errorf("activate: %w", err)
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
-			return nil
+			// 目标版本不存在：回滚事务，保留此前生效的 active 阈值。
+			return model.ErrThresholdNotFound
 		}
 		return nil
 	})
